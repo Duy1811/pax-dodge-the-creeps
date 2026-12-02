@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#385f61">
+<title>Dodge the Creeps - PAX</title>
+<style>
+@font-face {
+  font-family: Xolonium;
+  src: url("fonts/Xolonium-Regular.ttf") format("truetype");
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; width: 100%; height: 100%; overflow: hidden;
+  background: #263f41; touch-action: none;
+}
+body {
+  display: flex; align-items: center; justify-content: center;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+#game {
+  display: block; width: min(100vw, 66.6667vh);
+  height: min(150vw, 100vh); max-height: 100%;
+  aspect-ratio: 2 / 3; background: #385f61;
+  touch-action: none;
+}
+#hint {
+  position: fixed; bottom: max(8px, env(safe-area-inset-bottom));
+  left: 0; right: 0; text-align: center;
+  color: #dce8df; font: 12px sans-serif;
+  opacity: .7; pointer-events: none;
+}
+</style>
+
+
+
+
+
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+</head>
+<body>
+<canvas id="game" width="480" height="720" aria-label="Dodge the Creeps"></canvas>
+<div id="hint">Chạm và kéo để di chuyển</div>
+
+\n<script>
+(() => {
+"use strict";
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = 480, H = 720;
+const images = {};
+const files = [
+  "playerGrey_walk1.png","playerGrey_walk2.png",
+  "playerGrey_up1.png","playerGrey_up2.png",
+  "enemyFlyingAlt_1.png","enemyFlyingAlt_2.png",
+  "enemyWalking_1.png","enemyWalking_2.png",
+  "enemySwimming_1.png","enemySwimming_2.png"
+];
+let loaded = 0;
+for (const file of files) {
+  const img = new Image();
+  img.src = "art/" + file;
+  img.onload = () => loaded++;
+  images[file] = img;
+}
+const music = new Audio("art/House In a Forest Loop.ogg");
+music.loop = true; music.volume = 0.45;
+const deathSound = new Audio("art/gameover.wav");
+deathSound.volume = 0.7;
+
+let state = "title";
+let score = 0, player, mobs = [];
+let lastTime = 0, elapsed = 0, spawnClock = 0, scoreClock = 0;
+let pointer = null, touchOrigin = null, touchPoint = null;
+let audioStarted = false;
+const rand = (a,b) => a + Math.random() * (b-a);
+
+function newPlayer() {
+  return {x:240,y:450,r:17,speed:270,frame:0,anim:0,dir:"right"};
+}
+function startGame() {
+  score = 0; mobs = []; player = newPlayer();
+  elapsed = 0; spawnClock = 0; scoreClock = 0;
+  state = "ready";
+  music.currentTime = 0;
+  music.play().catch(()=>{});
+}
+function gameOver() {
+  if (state === "over") return;
+  state = "over"; music.pause();
+  deathSound.currentTime = 0;
+  deathSound.play().catch(()=>{});
+}
+function spawnMob() {
+  const side = Math.floor(Math.random()*4);
+  let x,y;
+  if (side===0) { x=rand(0,W); y=-35; }
+  else if (side===1) { x=W+35; y=rand(0,H); }
+  else if (side===2) { x=rand(0,W); y=H+35; }
+  else { x=-35; y=rand(0,H); }
+
+  const dx=W/2-x, dy=H/2-y;
+
+  const base=Math.atan2(dy,dx);
+
+  const angle=base+rand(-Math.PI/4,Math.PI/4);
+
+  const speed=rand(150,250);
+
+  const type=["FlyingAlt","Walking","Swimming"][Math.floor(Math.random()*3)];
+
+  mobs.push({
+
+    x,y,vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed,
+
+    type,frame:0,anim:0,angle,r:23
+
+  });
+
+}
+
+function image(name) {
+
+  const img=images[name];
+
+  return img && img.complete && img.naturalWidth ? img : null;
+
+}
+
+function drawSprite(name,x,y,w,h,angle=0,flip=false) {
+
+  const img=image(name);
+
+  if (!img) return false;
+
+  ctx.save(); ctx.translate(x,y); ctx.rotate(angle);
+
+  if (flip) ctx.scale(-1,1);
+
+  ctx.drawImage(img,-w/2,-h/2,w,h);
+
+  ctx.restore(); return true;
+
+}
+
+function drawText(text,y,size=44,color="#ffffff") {
+
+  ctx.save();
+
+  ctx.fillStyle=color; ctx.textAlign="center"; ctx.textBaseline="middle";
+
+  ctx.font=size+"px Xolonium, sans-serif";
+
+  ctx.shadowColor="#203638"; ctx.shadowBlur=3;
+
+  ctx.fillText(text,W/2,y);
+
+  ctx.restore();
+
+}
+
+function drawPlayer() {
+
+  const moving = player.x !== player.px || player.y !== player.py;
+
+  const frame = Math.floor(player.anim*5)%2+1;
+
+  let name;
+
+  if (player.dir==="up" || player.dir==="down")
+
+    name="playerGrey_up"+frame+".png";
+
+  else name="playerGrey_walk"+frame+".png";
+
+  if (!drawSprite(name,player.x,player.y,50,50,0,player.dir==="left")) {
+
+    ctx.fillStyle="#dce5e8"; ctx.beginPath();
+
+    ctx.arc(player.x,player.y,player.r,0,Math.PI*2); ctx.fill();
+
+  }
+
+}
+
+function drawMob(m) {
+
+  const prefix = m.type==="FlyingAlt"?"enemyFlyingAlt_":
+
+    m.type==="Walking"?"enemyWalking_":"enemySwimming_";
+
+  const name=prefix+(Math.floor(m.anim*4)%2+1)+".png";
+
+  if (!drawSprite(name,m.x,m.y,58,58,m.angle+Math.PI/2)) {
+
+    ctx.fillStyle="#b5c7c5"; ctx.beginPath();
+
+    ctx.arc(m.x,m.y,m.r,0,Math.PI*2); ctx.fill();
+
+  }
+
+}
+
+function draw() {
+
+  ctx.fillStyle="#385f61"; ctx.fillRect(0,0,W,H);
+
+  ctx.fillStyle="rgba(255,255,255,.035)";
+
+  for(let y=0;y<H;y+=48) ctx.fillRect(0,y,W,1);
+
+  ctx.fillStyle="#ffffff"; ctx.textAlign="center";
+
+  ctx.font="60px Xolonium, sans-serif";
+
+  ctx.fillText(String(score),W/2,68);
+
+  for(const m of mobs) drawMob(m);
+
+  if(player && state!=="title") drawPlayer();
+
+  if(state==="title") {
+
+    drawText("Dodge the",300,48);
+
+    drawText("Creeps",355,48);
+
+    drawButton("BẮT ĐẦU",480);
+
+  } else if(state==="ready") {
+
+    drawText("SẴN SÀNG?",330,42);
+
+  } else if(state==="over") {
+
+    drawText("GAME OVER",310,48);
+
+    drawButton("CHƠI LẠI",480);
+
+  }
+
+}
+
+function drawButton(label,y) {
+
+  ctx.save();
+
+  ctx.fillStyle="#d7e2d8"; ctx.strokeStyle="#263f41"; ctx.lineWidth=4;
+
+  ctx.beginPath(); ctx.roundRect(W/2-105,y-43,210,86,12);
+
+  ctx.fill(); ctx.stroke();
+
+  ctx.fillStyle="#263f41"; ctx.textAlign="center"; ctx.textBaseline="middle";
+
+  ctx.font="32px Xolonium, sans-serif"; ctx.fillText(label,W/2,y);
+
+  ctx.restore();
+
+}
+
+function insideButton(x,y) {
+
+  return x>W/2-115 && x<W/2+115 && y>437 && y<523;
+
+}
+
+function toGamePoint(e) {
+
+  const r=canvas.getBoundingClientRect();
+
+  return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};
+
+}
+
+canvas.addEventListener("pointerdown",e=>{
+
+  e.preventDefault();
+
+  const p=toGamePoint(e);
+
+  if(state==="title" || state==="over") {
+
+    if(insideButton(p.x,p.y)) {
+
+      if(!audioStarted) audioStarted=true;
+
+      startGame();
+
+    }
+
+    return;
+
+  }
+
+  if(state==="ready" || state==="playing") {
+
+    pointer=e.pointerId; touchOrigin=p; touchPoint=p;
+
+    canvas.setPointerCapture(e.pointerId);
+
+  }
+
+});
+
+canvas.addEventListener("pointermove",e=>{
+
+  if(pointer===e.pointerId) { touchPoint=toGamePoint(e); }
+
+});
+
+function releasePointer(e) {
+
+  if(pointer===e.pointerId) { pointer=null; touchOrigin=null; touchPoint=null; }
+
+}
+
+canvas.addEventListener("pointerup",releasePointer);
+
+canvas.addEventListener("pointercancel",releasePointer);
+
+window.addEventListener("keydown",e=>{
+
+  if(e.key==="Enter" && (state==="title"||state==="over")) startGame();
+
+});
+
+function update(dt) {
+
+  if(state==="ready") {
+
+    elapsed+=dt;
+
+    if(elapsed>=2) { state="playing"; elapsed=0; }
+
+    return;
+
+  }
+
+  if(state!=="playing") return;
+
+  player.px=player.x; player.py=player.y;
+
+  let vx=0,vy=0;
+
+  if(pointer!==null && touchOrigin && touchPoint) {
+
+    const dx=touchPoint.x-touchOrigin.x, dy=touchPoint.y-touchOrigin.y;
+
+    const len=Math.hypot(dx,dy);
+
+    if(len>8) { vx=dx/len; vy=dy/len; }
+
+  } else {
+
+    if(keys.right) vx++;
+
+    if(keys.left) vx--;
+
+    if(keys.down) vy++;
+
+    if(keys.up) vy--;
+
+  }
+
+  const len=Math.hypot(vx,vy);
+
+  if(len>0) {
+
+    vx/=len; vy/=len;
+
+    player.x+=vx*player.speed*dt;
+
+    player.y+=vy*player.speed*dt;
+
+    player.anim+=dt;
+
+    if(Math.abs(vx)>Math.abs(vy)) player.dir=vx<0?"left":"right";
+
+    else player.dir=vy<0?"up":"down";
+
+  }
+
+  player.x=Math.max(25,Math.min(W-25,player.x));
+
+  player.y=Math.max(25,Math.min(H-25,player.y));
+
+  spawnClock+=dt; scoreClock+=dt;
+
+  if(spawnClock>=0.5) { spawnClock-=0.5; spawnMob(); }
+
+  if(scoreClock>=1) { scoreClock-=1; score++; }
+
+  for(const m of mobs) {
+
+    m.x+=m.vx*dt; m.y+=m.vy*dt; m.anim+=dt;
+
+    if(Math.hypot(m.x-player.x,m.y-player.y)<m.r+player.r-5) {
+
+      gameOver(); break;
+
+    }
+
+  }
+
+  mobs=mobs.filter(m=>m.x>-100&&m.x<W+100&&m.y>-100&&m.y<H+100);
+
+}
+
+const keys={};
+
+window.addEventListener("keydown",e=>{
+
+  if(e.key==="ArrowRight"||e.key==="d") keys.right=true;
+
+  if(e.key==="ArrowLeft"||e.key==="a") keys.left=true;
+
+  if(e.key==="ArrowDown"||e.key==="s") keys.down=true;
+
+  if(e.key==="ArrowUp"||e.key==="w") keys.up=true;
+
+});
+
+window.addEventListener("keyup",e=>{
+
+  if(e.key==="ArrowRight"||e.key==="d") keys.right=false;
+
+  if(e.key==="ArrowLeft"||e.key==="a") keys.left=false;
+
+  if(e.key==="ArrowDown"||e.key==="s") keys.down=false;
+
+  if(e.key==="ArrowUp"||e.key==="w") keys.up=false;
+
+});
+
+function frame(t) {
+
+  const dt=Math.min((t-lastTime)/1000||0,0.05); lastTime=t;
+
+  update(dt); draw(); requestAnimationFrame(frame);
+
+}
+
+player=newPlayer();
+
+requestAnimationFrame(frame);
+
+})();
+
+</script>
+
+
+
+
+
+
+
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js")
+      .catch(error => console.error("Loi Service Worker:", error));
+  });
+}
+</script>
+</body>
+
+</html>
+
